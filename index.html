@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+    <meta charset="UTF-8">
+    <title>מערכת ניהול הושבה לוגיסטית מלאה</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        :root { --primary: #2c3e50; --secondary: #27ae60; --danger: #e74c3c; --accent: #f1c40f; --white: #ffffff; }
+        body { font-family: 'Segoe UI', Arial; margin: 0; background: #f0f2f5; overflow: hidden; }
+        
+        /* מסך כניסה נקי לחלוטין [cite: 36, 37] */
+        #login-screen { position: fixed; inset: 0; background: var(--primary); z-index: 10000; display: flex; justify-content: center; align-items: center; }
+        .login-card { background: white; padding: 40px; border-radius: 15px; width: 350px; text-align: center; box-shadow: 0 15px 35px rgba(0,0,0,0.5); }
+        .login-card h1 { color: var(--primary); margin-bottom: 25px; }
+        .login-card input { width: 100%; padding: 12px; margin: 10px 0; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; }
+
+        /* ניווט 5 טאבים  */
+        .navbar { background: var(--primary); display: flex; height: 60px; }
+        .tab-btn { flex: 1; border: none; background: none; color: white; cursor: pointer; font-size: 16px; border-bottom: 4px solid transparent; transition: 0.3s; }
+        .tab-btn.active { background: #1a252f; border-bottom-color: var(--secondary); font-weight: bold; }
+
+        .app-body { display: flex; height: calc(100vh - 60px); }
+        .main-content { flex: 4; padding: 20px; overflow-y: auto; position: relative; }
+        .side-bar { flex: 1; background: white; border-right: 1px solid #ddd; display: flex; flex-direction: column; }
+        
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; }
+
+        /* עיצוב המפה [cite: 14] */
+        #hall-map { background: #d1d5db; border-radius: 20px; padding: 40px; min-height: 1000px; display: flex; flex-wrap: wrap; gap: 40px; justify-content: center; }
+        .table-container { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); position: relative; border-top: 5px solid var(--primary); }
+        .seats-wrapper { display: grid; grid-gap: 12px; }
+        
+        .seat { 
+            width: 70px; height: 70px; border-radius: 10px; display: flex; flex-direction: column; 
+            align-items: center; justify-content: center; font-size: 11px; cursor: pointer; 
+            transition: 0.2s; position: relative; font-weight: 600; text-align: center;
+        }
+        .seat.empty { background: #2ecc71; color: white; } /* ירוק [cite: 14] */
+        .seat.occupied { background: #3498db; color: white; } /* כחול [cite: 14] */
+        .seat.vip { background: #d4ac0d !important; color: black; } /* זהב [cite: 55] */
+        .seat.blocked { background: #95a5a6; cursor: not-allowed; } /* חסום [cite: 52] */
+        .seat.highlight { border: 4px solid var(--accent); animation: pulse 1s infinite; }
+
+        /* סטטיסטיקה וכלים */
+        .stats-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; background: white; padding: 10px 20px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .btn { padding: 10px 20px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; color: white; transition: 0.2s; }
+        .btn-green { background: var(--secondary); }
+        .btn-blue { background: #3498db; }
+        .btn-red { background: var(--danger); }
+
+        /* מצב צילום נקי [cite: 80] */
+        .clean-mode .navbar, .clean-mode .side-bar, .clean-mode .no-print { display: none !important; }
+        .clean-mode .main-content { flex: 1; padding: 0; }
+
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.1); } 100% { transform: scale(1); } }
+    </style>
+</head>
+<body>
+
+<div id="login-screen">
+    <div class="login-card">
+        <h1>ניהול הושבה PRO</h1>
+        <input type="text" id="user" placeholder="שם משתמש">
+        <input type="password" id="pass" placeholder="סיסמה">
+        <button onclick="doLogin()" class="btn btn-green" style="width:100%">כניסה למערכת</button>
+    </div>
+</div>
+
+<div id="app-root" style="display:none;">
+    <div class="navbar no-print">
+        <button class="tab-btn active" onclick="switchTab(1)">1. הכן את האירוע</button>
+        <button class="tab-btn" onclick="switchTab(2)">2. מפת אולם</button>
+        <button class="tab-btn" onclick="switchTab(3)">3. שיבוץ האולם</button>
+        <button class="tab-btn" onclick="switchTab(4)">4. תזכורות</button>
+        <button class="tab-btn" onclick="switchTab(5)">5. משתתפים לא משובצים</button>
+    </div>
+
+    <div class="app-body">
+        <div class="main-content">
+            
+            <div id="tp1" class="tab-panel active">
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+                    <div class="card" style="background:white; padding:25px; border-radius:15px;">
+                        <h3>ייבוא נתונים [cite: 5, 8]</h3>
+                        <input type="file" id="excel-in" onchange="loadExcel(event)" accept=".xlsx, .xls">
+                        <hr>
+                        <button class="btn btn-blue" onclick="exportHallLayout()">ייצוא מבנה אולם</button>
+                        <label class="btn btn-blue" style="background:#8e44ad">ייבוא מבנה אולם<input type="file" hidden onchange="importHallLayout(event)"></label>
+                    </div>
+                    
+                    <div class="card" style="background:white; padding:25px; border-radius:15px;">
+                        <h3>הגדרת מבנה אולם [cite: 6, 7, 47, 49]</h3>
+                        <div style="display:grid; gap:10px;">
+                            <input type="text" id="t-name" placeholder="שם טור (לדוגמה: טור א')">
+                            <input type="number" id="t-count" placeholder="מספר מקומות">
+                            <select id="t-orient">
+                                <option value="length">שולחנות לאורך (טורים)</option>
+                                <option value="width">שולחנות לרוחב (ספסלים)</option>
+                            </select>
+                            <select id="t-side">
+                                <option value="both">משולב פנים + גב</option>
+                                <option value="front">פנים בלבד</option>
+                                <option value="back">גב בלבד</option>
+                            </select>
+                            <button class="btn btn-green" onclick="createTable()">שמור טור</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card" style="background:white; padding:25px; border-radius:15px; margin-top:20px;">
+                    <h3>ניהול כללים [cite: 10, 11]</h3>
+                    <div style="display:flex; gap:10px;">
+                        <select id="r-type">
+                            <option value="near">מי ליד מי</option>
+                            <option value="not-near">מי לא ליד מי</option>
+                            <option value="fixed">שיבוץ קבוע</option>
+                        </select>
+                        <input type="text" id="r-code1" placeholder="קוד אורח 1">
+                        <input type="text" id="r-code2" placeholder="קוד אורח 2 / שם טור">
+                        <button class="btn btn-red" onclick="addRule()">הוסף כלל</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="tp2" class="tab-panel">
+                <div class="stats-top no-print">
+                    <div id="live-stats">שובצו: 0 מתוך 0 | 0% ניצול | רזרבות: 0 [cite: 57, 74, 81]</div>
+                    <div style="display:flex; gap:10px;">
+                        <button class="btn btn-blue" style="background:#7f8c8d" onclick="toggleCleanMode()">מצב צילום נקי [cite: 80]</button>
+                        <button class="btn btn-red" onclick="undo()">חזור (Undo) [cite: 75]</button>
+                        <button class="btn btn-green" onclick="flipAllTables()">החלף צדדים [cite: 86]</button>
+                    </div>
+                </div>
+                <div id="hall-map"></div>
+            </div>
+
+            <div id="tp3" class="tab-panel">
+                <div class="card" style="background:white; padding:30px; border-radius:15px;">
+                    <h3>שיבוץ וחיפוש מהיר [cite: 25, 26, 79]</h3>
+                    <div style="display:flex; gap:15px; margin-bottom:20px;">
+                        <input type="text" id="assign-code" placeholder="הזן קוד אורח" style="flex:1; padding:10px;">
+                        <input type="text" id="assign-target" placeholder="שבץ לטור..." style="flex:1; padding:10px;">
+                        <button class="btn btn-green" onclick="manualAssign()">בצע שיבוץ</button>
+                    </div>
+                    <div style="display:flex; gap:15px;">
+                        <input type="text" id="search-input" placeholder="חפש קוד או קבוצה..." style="flex:2; padding:10px;">
+                        <button class="btn btn-blue" onclick="searchMap()">חפש במפה</button>
+                    </div>
+                    <hr>
+                    <div style="display:flex; gap:15px;">
+                        <button class="btn btn-blue" onclick="exportStickers()">ייצוא למדבקות [cite: 77]</button>
+                        <button class="btn btn-blue" onclick="exportWaitersPDF()">מפת מלצרים [cite: 87]</button>
+                        <button class="btn btn-blue" onclick="calcEquipment()">ספירת סכו"ם וציוד [cite: 71]</button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="tp4" class="tab-panel">
+                <div class="card" style="background:white; padding:20px; border-radius:15px;">
+                    <table style="width:100%; border-collapse:collapse; text-align:right;">
+                        <thead><tr style="background:#eee;"><th>שם</th><th>משובץ?</th><th>הבקשה [cite: 30]</th></tr></thead>
+                        <tbody id="reminder-list"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div id="tp5" class="tab-panel">
+                <div id="unseated-grid" style="display:grid; grid-template-columns: repeat(4, 1fr); gap:15px;"></div>
+            </div>
+
+        </div>
+
+        <div class="side-bar no-print">
+            <h3 style="padding:15px; margin:0; background:var(--primary); color:white; font-size:16px;">רשימת המתנה</h3>
+            <div id="sidebar-list" style="overflow-y:auto; flex:1;"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let guests = [], hall = [], rules = [], history = [];
+
+    // כניסה [cite: 37]
+    function doLogin() {
+        if(document.getElementById('user').value === 'ADMIN' && document.getElementById('pass').value === '1234') {
+            document.getElementById('login-screen').style.display = 'none';
+            document.getElementById('app-root').style.display = 'block';
+        } else alert("פרטים שגויים");
+    }
+
+    function switchTab(n) {
+        document.querySelectorAll('.tab-panel').forEach((p, i) => p.classList.toggle('active', i+1 === n));
+        document.querySelectorAll('.tab-btn').forEach((b, i) => b.classList.toggle('active', i+1 === n));
+        if(n === 2) renderHall();
+        if(n === 5) renderUnseated();
+    }
+
+    // טעינת אקסל [cite: 5]
+    function loadExcel(e) {
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+            const data = new Uint8Array(evt.target.result);
+            const workbook = XLSX.read(data, {type: 'array'});
+            const json = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+            guests = json.map((r, i) => ({
+                id: i,
+                code: r.קוד || r.ID || i,
+                name: r.שם || "אורח",
+                group: r.שטיבעל || r.קבוצה || "",
+                status: r.סטטוס || "רגיל",
+                seated: false,
+                request: r.בקשה || r.הערה || ""
+            }));
+            renderSidebar();
+            renderReminders();
+        };
+        reader.readAsArrayBuffer(e.target.files[0]);
+    }
+
+    // יצירת טור [cite: 7, 47, 49]
+    function createTable() {
+        const name = document.getElementById('t-name').value;
+        const count = parseInt(document.getElementById('t-count').value);
+        if(!name || !count) return;
+        saveHistory();
+        hall.push({
+            id: Date.now(),
+            name: name,
+            orient: document.getElementById('t-orient').value,
+            side: document.getElementById('t-side').value,
+            seats: Array.from({length: count}, (_, i) => ({ id: i, guest: null, locked: false, blocked: false }))
+        });
+        renderHall();
+    }
+
+    // רינדור מפה [cite: 14, 55, 78]
+    function renderHall() {
+        const canvas = document.getElementById('hall-map');
+        canvas.innerHTML = "";
+        let total = 0, seatedCount = 0;
+
+        hall.forEach(table => {
+            const tDiv = document.createElement('div');
+            tDiv.className = 'table-container';
+            tDiv.innerHTML = `<div style="text-align:center; font-weight:bold; margin-bottom:10px;">${table.name}</div>`;
+            
+            const grid = document.createElement('div');
+            grid.className = 'seats-wrapper';
+            grid.style.gridTemplateColumns = table.side === 'both' ? 'repeat(2, 70px)' : 'repeat(1, 70px)';
+            
+            table.seats.forEach((seat, idx) => {
+                total++;
+                const s = document.createElement('div');
+                s.className = `seat ${seat.guest ? 'occupied' : 'empty'} ${seat.guest?.status === 'VIP' ? 'vip' : ''}`;
+                s.innerHTML = seat.guest ? `<b>${seat.guest.name}</b><br>${seat.guest.code}${seat.locked?' 🔒':''}` : idx + 1;
+                
+                // לחיצה ימנית לפרטים 
+                s.oncontextmenu = (e) => {
+                    e.preventDefault();
+                    if(seat.guest) alert(`אורח: ${seat.guest.name}\nקוד: ${seat.guest.code}\nקבוצה: ${seat.guest.group}\nהערה: ${seat.guest.request}`);
+                };
+
+                // גרירה ושיבוץ [cite: 16, 17, 18]
+                s.ondragover = e => e.preventDefault();
+                s.ondrop = e => {
+                    if(seat.locked) return;
+                    const gid = e.dataTransfer.getData("gid");
+                    const guest = guests.find(g => g.id == gid);
+                    if(seat.guest && !confirm("המקום תפוס, האם לשנות בכל זאת? [cite: 18]")) return;
+                    
+                    // בדיקת כללים 
+                    const conflict = rules.find(r => r.type === 'not-near' && r.c1 == guest.code && table.seats.some(s=>s.guest?.code == r.c2));
+                    if(conflict && !confirm("התראת כלל: אורחים אלו לא ישבו יחד! להמשיך?")) return;
+
+                    saveHistory();
+                    if(seat.guest) seat.guest.seated = false;
+                    seat.guest = guest; guest.seated = true;
+                    renderHall(); renderSidebar();
+                };
+
+                if(seat.guest) seatedCount++;
+                grid.appendChild(s);
+            });
+            tDiv.appendChild(grid);
+            canvas.appendChild(tDiv);
+        });
+
+        // סטטיסטיקה בזמן אמת [cite: 57, 81]
+        const pct = total > 0 ? Math.round((seatedCount/total)*100) : 0;
+        document.getElementById('live-stats').innerText = `שובצו: ${seatedCount} מתוך ${total} | ${pct}% ניצול | רזרבות: ${total - seatedCount}`;
+    }
+
+    function renderSidebar() {
+        const side = document.getElementById('sidebar-list');
+        side.innerHTML = "";
+        guests.filter(g => !g.seated).forEach(g => {
+            const d = document.createElement('div');
+            d.style = "padding:12px; margin:8px; background:#fff; border:1px solid #ddd; border-right:5px solid #e67e22; border-radius:5px; cursor:grab;";
+            d.innerText = `${g.name} (${g.code})`;
+            d.draggable = true;
+            d.ondragstart = e => e.dataTransfer.setData("gid", g.id);
+            side.appendChild(d);
+        });
+    }
+
+    function searchMap() {
+        const val = document.getElementById('search-input').value.toLowerCase();
+        document.querySelectorAll('.seat').forEach(s => {
+            s.classList.remove('highlight');
+            if(val && s.innerText.toLowerCase().includes(val)) {
+                s.classList.add('highlight'); // הבהוב 
+                s.scrollIntoView({behavior:'smooth', block:'center'});
+            }
+        });
+    }
+
+    function toggleCleanMode() { document.body.classList.toggle('clean-mode'); } // [cite: 80]
+    
+    function saveHistory() { history.push(JSON.stringify({hall, guests})); if(history.length > 50) history.shift(); }
+    function undo() { if(history.length) { const state = JSON.parse(history.pop()); hall = state.hall; guests = state.guests; renderHall(); renderSidebar(); } }
+
+    function exportStickers() {
+        let csv = "טור,מקום,שם,קוד\n";
+        hall.forEach(t => t.seats.forEach((s, i) => { if(s.guest) csv += `${t.name},${i+1},${s.guest.name},${s.guest.code}\n`; }));
+        const blob = new Blob(["\ufeff" + csv], {type: 'text/csv;charset=utf-8'});
+        const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "מדבקות.csv"; link.click();
+    }
+
+    function calcEquipment() {
+        let totalSeats = 0; hall.forEach(t => totalSeats += t.seats.length);
+        alert(`ספירת ציוד נוכחית[cite: 71]:\nכיסאות: ${totalSeats}\nמפות: ${hall.length}\nסט סכו"ם: ${totalSeats}`);
+    }
+
+    function renderReminders() {
+        const body = document.getElementById('reminder-list');
+        body.innerHTML = guests.filter(g => g.request).map(g => `
+            <tr><td>${g.name}</td><td>${g.seated ? 'כן' : 'לא'}</td><td>${g.request}</td></tr>
+        `).join('');
+    }
+
+    function renderUnseated() {
+        const grid = document.getElementById('unseated-grid');
+        grid.innerHTML = guests.filter(g => !g.seated).map(g => `
+            <div style="background:white; padding:15px; border-radius:10px; border:1px solid #ddd;">${g.name} (${g.code})</div>
+        `).join('');
+    }
+
+    function addRule() {
+        rules.push({ type: document.getElementById('r-type').value, c1: document.getElementById('r-code1').value, c2: document.getElementById('r-code2').value });
+        alert("כלל נוסף בהצלחה [cite: 10]");
+    }
+</script>
+
+</body>
+</html>
